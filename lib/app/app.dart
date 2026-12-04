@@ -20,16 +20,51 @@ class App extends StatefulWidget {
   State<App> createState() => _AppState();
 }
 
-class _AppState extends State<App> {
+class _AppState extends State<App> with WidgetsBindingObserver {
   // The router needs the AuthCubit for its redirects, so both are created
   // once here and the cubit is provided to the tree below.
   late final AuthRepository _authRepo;
   late final AuthCubit _auth;
   late final GoRouter _router;
 
+  /// The last field that had focus. The browser blurs the page when the user
+  /// switches to another application, which drops Flutter's focus; this is
+  /// put back when the app is resumed.
+  FocusNode? _lastFocused;
+
+  void _trackFocus() {
+    final node = FocusManager.instance.primaryFocus;
+    final isField =
+        node != null &&
+        node.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+    if (isField) _lastFocused = node;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // After the frame, so the browser's own focus events have settled.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final node = _lastFocused;
+      final current = FocusManager.instance.primaryFocus;
+      final somethingFocused =
+          current != null && current != FocusManager.instance.rootScope;
+      if (!mounted ||
+          somethingFocused ||
+          node == null ||
+          node.context == null ||
+          !node.canRequestFocus) {
+        return;
+      }
+      node.requestFocus();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    FocusManager.instance.addListener(_trackFocus);
     _authRepo = AppConfig.useSupabase
         ? SupabaseAuthRepository(Supabase.instance.client)
         : MockAuthRepository();
@@ -39,6 +74,8 @@ class _AppState extends State<App> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_trackFocus);
+    WidgetsBinding.instance.removeObserver(this);
     _router.dispose();
     _auth.close();
     super.dispose();
